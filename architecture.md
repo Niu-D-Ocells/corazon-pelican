@@ -389,7 +389,8 @@ Al drenar una respuesta:
 2. Validar la intención contra la **observación vigente** (lugares alcanzables, acciones del
    vocabulario, plazos futuros) y sus `cambios_rutina` contra el perfil (R-16).
 3. Validar **todos** los actos (R-07). Si alguno falla, se devuelve a la mente como rechazo con
-   motivo; la mente puede reformular una vez.
+   motivo; la mente puede reformular una vez. Si el rechazo afecta solo a campos prescindibles
+   (`semillas`, `agenda`, `talla`, `exposicion`, `obra`), la mente reenvía sin ellos (ADR-0009).
    Cada motivo de rechazo va en dos formas: `{ "codigo": "lugar_ocupado", "campo": "plan[0]",
    "prosa": "no puedes sentarte en la pasarela: hay alguien" }`. El código es para el arnés y la
    telemetría; la prosa, para que la mente reformule en sus propios términos.
