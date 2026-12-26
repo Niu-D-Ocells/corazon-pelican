@@ -389,7 +389,8 @@ Al drenar una respuesta:
 2. Validar la intención contra la **observación vigente** (lugares alcanzables, acciones del
    vocabulario, plazos futuros) y sus `cambios_rutina` contra el perfil (R-16).
 3. Validar **todos** los actos (R-07). Si alguno falla, se devuelve a la mente como rechazo con
-   motivo; la mente puede reformular una vez.
+   motivo; la mente puede reformular una vez. Si el rechazo afecta solo a campos prescindibles
+   (`semillas`, `agenda`, `talla`, `exposicion`, `obra`), la mente reenvía sin ellos (ADR-0009).
    Cada motivo de rechazo va en dos formas: `{ "codigo": "lugar_ocupado", "campo": "plan[0]",
    "prosa": "no puedes sentarte en la pasarela: hay alguien" }`. El código es para el arnés y la
    telemetría; la prosa, para que la mente reformule en sus propios términos.
@@ -449,6 +450,9 @@ loop:
   cursor = último id
 ```
 
+* **Un servicio por personaje (CP-421).** Con `CORAZON_PERSONAJE` o `--personaje`, la mente atiende solo
+  los pulsos de ese personaje; el cursor avanza por todos. Sin indicarlo, un único proceso atiende a
+  todos. Todo personaje gobernado necesita una de las dos cosas: si no, nadie contesta a sus pulsos.
 * **Esquema por pulso (P-11):** `estrechar` convierte el esquema general en uno propio del pulso,
   con listas cerradas sacadas del propio pulso: acciones disponibles, ids de lugares, de
   entidades en escena, de hitos de la agenda y de obras del portafolio. Si el proveedor hace
@@ -464,6 +468,9 @@ loop:
   `memoria.reflexiones` con `texto` y `origen_diario`. El validador de Core comprueba el pulso,
   la época y cada referencia. Los mensajes anteriores conservan `diario_dia` y `memoria.recordar`.
   CP-206 conectará este contrato con la memoria persistida. CP-305 observará la elección ejecutada en el juego.
+* **Campos prescindibles (CP-421).** `mente/reparacion.py` corrige sin otra llamada lo que el motor ya
+  sabe (obra en curso, cupo de semillas, forma de la agenda). Si `obra`, `semillas`, `agenda`, `talla`
+  o `exposicion` siguen mal tras el reintento, se omiten y el pensamiento se conserva.
 * **Recuperación de memoria:** puntuación por recencia × importancia × relevancia respecto a la
   escena (inspirada en *Generative Agents*, Park et al., 2023).
 * **Cadenas (GSS §4.1):** un pulso de hito con `forma: cadena` (siempre `despertar` y

@@ -24,7 +24,7 @@
     "hechos": {
       "type": "object",
       "properties": {
-        "opciones_talla": { "type": "array", "uniqueItems": true, "items": { "enum": ["ola", "hoja", "arco", "pausar"] } },
+        "opciones_talla": { "type": "array", "uniqueItems": true, "items": { "enum": ["ola", "hoja", "arco", "pausar", "archivar"] } },
         "pieza_en_mesa": { "type": "object", "required": ["id", "motivo", "etapa"], "additionalProperties": false,
           "properties": { "id": { "type": "string" }, "motivo": { "enum": ["ola", "hoja", "arco"] }, "etapa": { "enum": ["bloque", "desbaste", "acabado"] },
             "inspiracion": { "$ref": "comun.schema.json#/$defs/prosa" },
@@ -34,7 +34,7 @@
           "type": "array", "items": { "$ref": "comun.schema.json#/$defs/semillaCuaderno" }
         },
         "acciones_obra": {
-          "description": "Pasos del proceso de obra que el motor aceptaría hoy (ADR-0009).",
+          "description": "Pasos del proceso de obra que el motor aceptaría hoy (ADR-0009). Vacío si hoy la obra espera; «abandonar» nunca viaja solo (CP-421).",
           "type": "array", "uniqueItems": true, "items": { "$ref": "comun.schema.json#/$defs/accionObra" }
         },
         "obra_en_taller": {
@@ -45,6 +45,7 @@
             "formato": { "$ref": "comun.schema.json#/$defs/formatoObra" },
             "titulo": { "$ref": "comun.schema.json#/$defs/prosa" },
             "tema": { "$ref": "comun.schema.json#/$defs/prosa" },
+            "decision": { "$ref": "comun.schema.json#/$defs/decisionObra" },
             "fase": { "$ref": "comun.schema.json#/$defs/faseObra" },
             "plan": { "type": "array", "items": { "$ref": "comun.schema.json#/$defs/parteObra" } },
             "texto": { "$ref": "comun.schema.json#/$defs/prosa" },

@@ -51,6 +51,41 @@ public class EscenaDeterministaTests
         }
     }
 
+    [Theory]
+    [InlineData("leah.plantillas.json", "día", "jornada")]
+    [InlineData("elliott.plantillas.json", "día", "jornada")]
+    [InlineData("leah.en.plantillas.json", "day", "morning")]
+    [InlineData("elliott.en.plantillas.json", "day", "morning")]
+    public void De_noche_el_cielo_despejado_no_habla_del_dia(string fichero, string dia, string otra)
+    {
+        var plantillas = PlantillasProsa.DesdeJson(File.ReadAllText(Repo.Ruta("CorazonPelican", "assets", "personajes", fichero)));
+        foreach (var clima in new[] { "soleado", "despejado" })
+        {
+            foreach (var franja in new[] { "noche", "noche_tardia" })
+            {
+                var nocturnas = plantillas.VariantesClima(clima, franja);
+                Assert.True(nocturnas.Count >= 3);
+                Assert.All(nocturnas, v => Assert.DoesNotContain(dia, v, StringComparison.OrdinalIgnoreCase));
+                Assert.All(nocturnas, v => Assert.DoesNotContain(otra, v, StringComparison.OrdinalIgnoreCase));
+            }
+
+            Assert.Same(plantillas.Climas[clima], plantillas.VariantesClima(clima, "manana"));
+        }
+
+        Assert.Same(plantillas.Climas["lluvia"], plantillas.VariantesClima("lluvia", "noche"));
+    }
+
+    [Theory]
+    [InlineData("leah.plantillas.json")]
+    [InlineData("elliott.plantillas.json")]
+    public void Ninguna_plantilla_concuerda_en_genero_con_la_estacion(string fichero)
+    {
+        // «primavera» es femenina y las demás no: «en pleno {estacion}» falla una estación de cada cuatro.
+        var json = File.ReadAllText(Repo.Ruta("CorazonPelican", "assets", "personajes", fichero));
+
+        Assert.DoesNotMatch(@"(?i)\b(plen[oa]|tod[oa]|est[ea]|el|la|una?|nuev[oa]) \{estacion\}", json);
+    }
+
     [Fact]
     public void Plantillas_también_se_deserializan_con_newtonsoft()
     {

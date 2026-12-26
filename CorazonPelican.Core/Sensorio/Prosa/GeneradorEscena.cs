@@ -165,7 +165,7 @@ namespace CorazonPelican.Core.Sensorio.Prosa
                 ("{estacion}", nombreEstacion),
                 ("{dia_estacion}", diaEstacion.ToString())));
 
-            var variantesClima = plantillas.VariantesClima(observacion.Clima);
+            var variantesClima = plantillas.VariantesClima(observacion.Clima, franja);
             if (variantesClima.Count > 0)
             {
                 oraciones.Add(Aplicar(

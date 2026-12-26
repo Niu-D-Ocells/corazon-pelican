@@ -17,6 +17,10 @@ Tras CP-410 y CP-414, Elliott produce obras cortas casi a diario: cada obra nace
 5. La revisión produce **cambios concretos** que se aplican y se registran, no un juicio binario.
 6. En obras visuales, cada etapa produce una `instruccion_visual` estructurada y, cuando existe, un `contexto_etapa` (sprite previo y máscara). El generador es enchufable: los respaldos actuales la materializan hoy y un generador propio (CP-416) podrá hacerlo después sin cambiar el contrato.
 
+## Enmienda 2026-12-26 (CP-421)
+
+En los 15 días de 0.3.2 en el servidor se abrieron 14 obras, se abandonaron 12 y no se terminó ninguna. En los 12 casos `abandonar` era el único paso que el motor ofrecía, porque la sesión del día ya estaba hecha. La mente pedía `trabajar`, el esquema lo rechazaba y el reintento la llevaba a tirar la obra. Dejar una obra es una decisión que se toma con otra alternativa delante; esperar no es un paso.
+
 ## Consecuencias
 
 - Menos obras, más largas y con historia visible (el personaje puede hablar de lo que tiene entre manos).
@@ -32,8 +36,10 @@ Tras CP-410 y CP-414, Elliott produce obras cortas casi a diario: cada obra nace
 - **Trabajar:** fase `borrador`, una sesión por obra y día, una `parte` del plan; en texto envía el `texto` completo acumulado; en cuadro, `instruccion_visual`. Al no quedar partes pendientes, la obra pasa a `reposo` durante 2 días (3 en `manuscrito`).
 - **Revisar:** tras el reposo, con `cambios` (1–8) y el texto revisado; marca las partes como revisadas. Máximo 3 revisiones.
 - **Cerrar:** tras el reposo. En texto la obra queda `terminada`; en cuadro pasa a fase `cierre` y la mente genera el sprite una sola vez; `POST /obras/{id}/sprite` se rechaza (`obra_sin_cerrar`) antes de esa fase.
-- **Abandonar:** `descartada`; título y tema vuelven al cuaderno como semilla.
+- **Abandonar:** `descartada`; título y tema vuelven al cuaderno como semilla. Nunca es el único paso ofrecido: el día de la sesión y durante el reposo la obra espera, `acciones_obra` viaja vacía y el motor rechaza el abandono (`sesion_obra_hoy`, `obra_en_reposo`; CP-421, 0.3.3).
 - El motor publica en `hechos.acciones_obra` los pasos que aceptaría hoy y en `hechos.obra_en_taller` el proyecto activo (plan, fase, texto, instrucciones, nota de la sesión anterior). La mente estrecha `obra.accion` a esa lista.
+- `obra_en_taller.decision` lleva la decisión completa desde 0.3.3. Con ella la mente rellena `obra_id`, `formato`, `decision` y `parte` si el modelo los omite.
+- Un paso de obra, una semilla de más o una agenda mal formada no invalidan la respuesta: la mente los repara o, agotado el reintento, los omite y lo registra como `campo_omitido` en su telemetría. Lo mismo si es el motor quien rechaza solo esos campos (por ejemplo, el cupo del cuaderno gastado por otro pulso casi simultáneo): la mente reenvía la respuesta sin ellos y sin otra llamada al modelo; un paso de obra se reformula antes. `actos`, `intencion`, `dialogo` y `memoria` siguen siendo todo o nada (ADR-0003).
 - La mente (`mente/obras_texto.py`) redacta solo la parte del día sobre el texto acumulado (si el modelo devuelve solo lo nuevo, se acumula) y revisa en dos llamadas: crítica con rúbrica → lista de cambios → aplicación. Si la crítica no encuentra cambios, la sesión se convierte en `cerrar`.
 - Cada obra guarda sus últimas 6 versiones.
 

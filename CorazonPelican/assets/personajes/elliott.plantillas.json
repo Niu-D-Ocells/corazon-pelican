@@ -22,7 +22,7 @@
       "Llega el mediodía a mitad de este día de {estacion}."
     ],
     "tarde": [
-      "Avanza la tarde en pleno {estacion}.",
+      "Avanza la tarde en este día de {estacion}.",
       "Es media tarde de {estacion}.",
       "Transcurre con calma la tarde de {estacion}."
     ],
@@ -52,6 +52,16 @@
       "No hay nubes que velen el horizonte.",
       "El ambiente permanece claro y sereno.",
       "El aire limpio deja oír hasta los pasos lejanos."
+    ],
+    "soleado_noche": [
+      "El cielo despejado de la noche acompaña sin prisa.",
+      "El aire de la noche llega claro y abierto.",
+      "La noche se sostiene bajo un cielo limpio."
+    ],
+    "despejado_noche": [
+      "No hay nubes que velen las estrellas.",
+      "La noche permanece clara y serena.",
+      "El aire limpio de la noche deja oír hasta los pasos lejanos."
     ],
     "lluvia": [
       "Cae una lluvia constante que marca su propio compás.",

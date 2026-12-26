@@ -60,6 +60,7 @@ namespace CorazonPelican.Core.Contrato
         [JsonPropertyName("formato")] public string Formato { get; set; } = "";
         [JsonPropertyName("titulo")] public string Titulo { get; set; } = "";
         [JsonPropertyName("tema"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Tema { get; set; }
+        [JsonPropertyName("decision"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DecisionObra? Decision { get; set; }
         [JsonPropertyName("fase")] public string Fase { get; set; } = "";
         [JsonPropertyName("plan")] public List<ParteObra> Plan { get; set; } = new();
         [JsonPropertyName("texto"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Texto { get; set; }

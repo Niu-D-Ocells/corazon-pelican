@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -35,6 +36,7 @@ from mente.modelos import (
 from mente.obras_texto import FORMATOS_TEXTO, elaborar_obra_texto
 from mente.obras_visuales import FORMATOS_VISUALES, elaborar_obra_visual
 from mente.recuperacion import recuperar_recuerdos
+from mente.reparacion import omitir_prescindibles, reparar_y_validar
 
 
 class ConflictoEpocaError(RuntimeError):
@@ -362,6 +364,7 @@ class CicloMente:
         resolvedor_voz: Callable[[str], str] | None = None,
         idioma_respaldo: str | None = None,
         autocritica_obra_texto: bool = True,
+        personaje: str | None = None,
     ) -> None:
         self.cliente = cliente
         self.modelo = modelo
@@ -379,11 +382,15 @@ class CicloMente:
         self.resolvedor_voz = resolvedor_voz
         self.idioma_respaldo = idioma_respaldo
         self.autocritica_obra_texto = bool(autocritica_obra_texto)
+        self.personaje = (personaje or "").strip().lower() or None
         self._voces_por_personaje: dict[tuple[str, str], str] = {}
         self.cursor = self.almacen_cursor.cargar()
         self.cache_memoria: dict[str, dict[str, Any]] = {}
         self._prefijos_cache_costes: set[str] = set()
         self._sprites_pendientes: dict[tuple[str, int], Any] = {}
+
+    def _es_propio(self, pulso: dict[str, Any]) -> bool:
+        return self.personaje is None or str(pulso.get("personaje") or "").strip().lower() == self.personaje
 
     def _voz_para_pulso(self, pulso: dict[str, Any]) -> str:
         personaje = str(pulso.get("personaje") or "").strip()
@@ -653,7 +660,15 @@ class CicloMente:
             if error_parseo is not None or candidata is None:
                 errores = [error_parseo or "Salida inválida del modelo."]
             else:
-                errores = validar_respuesta_estrechada(pulso, candidata, esquema)
+                candidata, errores, evento = reparar_y_validar(
+                    pulso,
+                    candidata,
+                    esquema,
+                    validar_respuesta_estrechada,
+                    ultimo_intento=intento == self.max_reintentos_locales,
+                )
+                if evento is not None:
+                    self.telemetria.registrar(evento)
 
             if not errores and candidata is not None:
                 return candidata, [], intentos, "completa"
@@ -862,6 +877,58 @@ class CicloMente:
         })
         return intentos
 
+    def _subir_sprite_pendiente(self, pulso: dict[str, Any], resultado_motor: dict[str, Any]) -> None:
+        epoca = str(pulso["epoca"])
+        sprite = self._sprites_pendientes.pop((epoca, int(pulso["id"])), None)
+        obra_id = resultado_motor.get("obra_id")
+        if sprite is None or not isinstance(obra_id, str) or not obra_id:
+            return
+        try:
+            self.cliente.subir_sprite_obra(
+                obra_id,
+                epoca=epoca,
+                personaje=str(pulso.get("personaje") or ""),
+                png_bytes=sprite.png_bytes,
+                hash_contenido=sprite.sha256,
+            )
+        except httpx.HTTPError as exc:
+            self.telemetria.registrar(
+                {"tipo": "sprite_no_subido", "pulso_id": pulso.get("id"), "epoca": epoca, "obra_id": obra_id, "error": str(exc)}
+            )
+
+    def _enviar_respuesta(
+        self, pulso: dict[str, Any], respuesta: dict[str, Any], *, ultimo_envio: bool
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Envía al motor. Si solo rechaza campos prescindibles, los quita y reenvía sin gastar otra llamada.
+
+        El pulso puede llegar con datos ya viejos (p. ej. el cupo del cuaderno, si otro pulso casi simultáneo lo
+        gastó). Un paso de obra se reformula antes de renunciar a él. Devuelve `(resultado, respuesta enviada)`.
+        """
+        resultado = self.cliente.enviar_respuesta(respuesta)
+        if resultado.get("estado") == "aceptada":
+            return resultado, respuesta
+        motivos = [m for m in resultado.get("motivos") or [] if isinstance(m, dict)]
+        campos = [re.split(r"[.\[/]", str(m.get("campo") or ""), maxsplit=1)[0] for m in motivos]
+        if _es_rechazo_no_reformulable(motivos) or ("obra" in campos and not ultimo_envio):
+            return resultado, respuesta
+        reducida = omitir_prescindibles(respuesta, campos)
+        if reducida is None or reducida[0] == respuesta:
+            return resultado, respuesta
+
+        if "obra" in reducida[1]:
+            self._sprites_pendientes.pop((str(pulso["epoca"]), int(pulso["id"])), None)
+        self.telemetria.registrar(
+            {
+                "tipo": "campo_omitido",
+                "pulso_id": pulso.get("id"),
+                "epoca": pulso.get("epoca"),
+                "motivo_pulso": pulso.get("motivo"),
+                "campos": reducida[1],
+                "errores": [f"{m.get('campo')}: {m.get('codigo')}" for m in motivos],
+            }
+        )
+        return self.cliente.enviar_respuesta(reducida[0]), reducida[0]
+
     def procesar_pulso(
         self,
         pulso: dict[str, Any],
@@ -917,22 +984,11 @@ class CicloMente:
                 errores_locales=errores,
             )
 
-        resultado_motor = self.cliente.enviar_respuesta(respuesta)
+        puede_reformular = self.max_reformulaciones > 0 and self._puede_llamar_modelo(motivo, cadena)
+        resultado_motor, respuesta = self._enviar_respuesta(pulso, respuesta, ultimo_envio=not puede_reformular)
         estado_motor = resultado_motor.get("estado")
         if estado_motor == "aceptada":
-            sprite_pendiente = self._sprites_pendientes.pop((epoca, pulso_id), None)
-            obra_id_asignado = resultado_motor.get("obra_id")
-            if sprite_pendiente is not None and isinstance(obra_id_asignado, str) and obra_id_asignado:
-                try:
-                    self.cliente.subir_sprite_obra(
-                        obra_id_asignado,
-                        epoca=epoca,
-                        personaje=str(pulso.get("personaje") or ""),
-                        png_bytes=sprite_pendiente.png_bytes,
-                        hash_contenido=sprite_pendiente.sha256,
-                    )
-                except httpx.HTTPError:
-                    pass
+            self._subir_sprite_pendiente(pulso, resultado_motor)
             if respuesta.get("memoria") or respuesta.get("humor"):
                 self.cache_memoria.pop(str(pulso.get("personaje") or ""), None)
             self.telemetria.registrar(
@@ -953,6 +1009,8 @@ class CicloMente:
                 intentos_modelo=intentos,
             )
 
+        # El sprite pertenecía a la respuesta rechazada; la reformulación genera el suyo.
+        self._sprites_pendientes.pop((epoca, pulso_id), None)
         motivos = list(resultado_motor.get("motivos") or [])
         self.telemetria.registrar(
             {
@@ -976,7 +1034,7 @@ class CicloMente:
                 motivos_rechazo=motivos,
             )
 
-        if self.max_reformulaciones <= 0 or not self._puede_llamar_modelo(motivo, cadena):
+        if not puede_reformular:
             if self.max_reformulaciones > 0:
                 self._registrar_salto_presupuesto(pulso=pulso, es_cadena=cadena, reformulacion=True)
             return ResultadoPulso(
@@ -1009,8 +1067,9 @@ class CicloMente:
                 errores_locales=errores_ref,
             )
 
-        resultado_ref = self.cliente.enviar_respuesta(respuesta_ref)
+        resultado_ref, respuesta_ref = self._enviar_respuesta(pulso, respuesta_ref, ultimo_envio=True)
         if resultado_ref.get("estado") == "aceptada":
+            self._subir_sprite_pendiente(pulso, resultado_ref)
             if respuesta_ref.get("memoria") or respuesta_ref.get("humor"):
                 self.cache_memoria.pop(str(pulso.get("personaje") or ""), None)
             self.telemetria.registrar(
@@ -1031,6 +1090,7 @@ class CicloMente:
                 intentos_modelo=total_intentos,
             )
 
+        self._sprites_pendientes.pop((epoca, pulso_id), None)
         motivos_ref = list(resultado_ref.get("motivos") or [])
         self.telemetria.registrar(
             {
@@ -1090,7 +1150,9 @@ class CicloMente:
         if not pulsos:
             return []
 
-        resultados = [self.procesar_pulso(pulso) for pulso in _ordenar_prioridad_pulsos(pulsos)]
+        # Con un servicio por personaje, cada mente atiende solo los pulsos del suyo; el cursor avanza por todos.
+        propios = [p for p in pulsos if self._es_propio(p)]
+        resultados = [self.procesar_pulso(pulso) for pulso in _ordenar_prioridad_pulsos(propios)]
 
         nuevo_since = max(self.cursor.since, *(int(p["id"]) for p in pulsos))
         self.cursor = CursorMente(epoca=self.cursor.epoca, since=nuevo_since)
