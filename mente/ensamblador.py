@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .idioma import idioma_actual, nombre, t
+from .reparacion import cupo_semillas, pasos_obra_hoy
 
 REGLAS_SISTEMA = """\
 Habitas el valle desde dentro de la escena que recibes. Piensa como el personaje antes de comprometerte con ninguna acción.
@@ -179,7 +180,8 @@ def _formatear_hechos(hechos: dict[str, Any]) -> list[str]:
                 )
             )
             continue
-        if clave in {"energia", "cerca", "regalo_recibido"}:
+        # El cuaderno y la obra en curso tienen sección propia: repetir aquí el texto entero solo gasta tokens.
+        if clave in {"energia", "cerca", "regalo_recibido", "acciones_obra", "cuaderno", "obra_en_taller"}:
             continue
         lineas.append(f"- {clave}: {hechos[clave]}")
     return lineas
@@ -300,7 +302,7 @@ def ensamblar_prompt(
 
     formatos_obra = hechos.get("formatos_obra") or []
     if formatos_obra or hechos.get("cuaderno") or hechos.get("pieza_en_mesa"):
-        secciones.extend(_secciones_proceso_obra(hechos))
+        secciones.extend(_secciones_proceso_obra(hechos, cupo=cupo_semillas(pulso)))
 
     if hechos.get("impulso_social"):
         secciones.append(
@@ -427,7 +429,7 @@ def ensamblar_prompt(
     return PromptEnsamblado(sistema=sistema, usuario="\n\n".join(secciones))
 
 
-def _secciones_proceso_obra(hechos: dict[str, Any]) -> list[str]:
+def _secciones_proceso_obra(hechos: dict[str, Any], *, cupo: int) -> list[str]:
     """Guía del proceso de obra (ADR-0009): cuaderno, proyecto activo y pasos permitidos hoy."""
     secciones: list[str] = []
     cuaderno = [s for s in hechos.get("cuaderno") or [] if isinstance(s, dict) and s.get("texto")]
@@ -469,7 +471,7 @@ def _secciones_proceso_obra(hechos: dict[str, Any]) -> list[str]:
             lineas.append(f"- {instruccion}")
         secciones.append(t("## Obra en el taller") + "\n" + "\n".join(lineas))
 
-    acciones = [a for a in hechos.get("acciones_obra") or [] if isinstance(a, str)]
+    acciones = pasos_obra_hoy(hechos)
     guia = [
         t("Creas como un artista: no cada día sale una obra. Lo que te llame la atención hoy va a tu cuaderno con "
           "`semillas` (una o dos observaciones breves y concretas). Una obra nace cuando varias semillas convergen."),
@@ -484,7 +486,10 @@ def _secciones_proceso_obra(hechos: dict[str, Any]) -> list[str]:
               "su idea vuelve al cuaderno. Los apuntes sueltos son semillas, no obras.")
         )
     else:
-        guia.append(t("Hoy no toca dar ningún paso de obra: deja reposar lo que tengas o sigue llenando el cuaderno."))
+        guia.append(t("Hoy no toca dar ningún paso de obra: omite el campo `obra`. Lo que tienes entre manos te espera tal como está; "
+                      "la próxima sesión será otro día."))
+    if cupo <= 0:
+        guia.append(t("Hoy ya has anotado tus semillas: omite el campo `semillas`."))
     guia.append(t("Puedes usar `ensena`, `regala` o `vende` (a precio fijo según el formato) sobre tus obras terminadas en `obras`."))
     secciones.append(t("## Proceso de obra") + "\n" + "\n".join(guia))
     return secciones

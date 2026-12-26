@@ -41,6 +41,7 @@ class ConfigServicioMente:
     token: str | None = None
     token_file: Path | None = None
     personaje: str = "leah"
+    solo_personaje: bool = False
     voz_path: Path | None = None
     assets_dir: Path | None = None
     proveedor: str = PROVEEDOR_POR_DEFECTO
@@ -171,8 +172,8 @@ def construir_parser(env: Mapping[str, str] | None = None) -> argparse.ArgumentP
     )
     parser.add_argument(
         "--personaje",
-        default=_leer_env_opcional(entorno, "CORAZON_PERSONAJE") or "leah",
-        help="Identificador del personaje gobernado (por defecto: leah).",
+        default=_leer_env_opcional(entorno, "CORAZON_PERSONAJE"),
+        help="Atiende solo los pulsos de este personaje (un servicio por personaje). Sin indicarlo, atiende a todos.",
     )
     parser.add_argument(
         "--voz",
@@ -267,7 +268,8 @@ def cargar_config(
         base_url=ns.base_url,
         token=ns.token,
         token_file=ns.token_file,
-        personaje=ns.personaje,
+        personaje=ns.personaje or "leah",
+        solo_personaje=bool(ns.personaje),
         voz_path=ns.voz,
         assets_dir=ns.assets_dir,
         proveedor=ns.proveedor,
@@ -351,6 +353,7 @@ def construir_ciclo(
         registro_costes=registro_costes,
         resolvedor_voz=None if cfg.voz_path is not None else _resolver_voz_personaje,
         idioma_respaldo=cfg.idioma,
+        personaje=cfg.personaje if cfg.solo_personaje else None,
     )
     return ciclo, cliente_motor
 
@@ -436,7 +439,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     LOG.info(
         "Iniciando mente de %s -> proveedor=%s modelo=%s puerto=%s (limite_tokens_dia=%s limite_coste_usd_dia=%s)",
-        cfg.personaje,
+        cfg.personaje if cfg.solo_personaje else "todos los personajes",
         cfg.proveedor,
         cfg.modelo,
         cfg.puerto,

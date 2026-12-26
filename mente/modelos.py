@@ -18,6 +18,7 @@ from mente import contrato
 from mente.costes import UsoTokens, estimar_uso_prompt, hash_prefijo_sistema
 from mente.ensamblador import PromptEnsamblado
 from mente.idioma import t
+from mente.reparacion import FORMATOS_CUADRO, cupo_semillas, pasos_obra_hoy
 
 
 def _deduplicar(valores: Iterable[str]) -> list[str]:
@@ -252,11 +253,22 @@ def estrechar_esquema(
         # ADR-0009: solo los pasos del proceso que el motor aceptaría hoy.
         acciones_obra = (pulso.get("hechos") or {}).get("acciones_obra")
         if isinstance(acciones_obra, list):
-            permitidas = [a for a in defs.get("accionObra", {}).get("enum", []) if a in acciones_obra]
+            hoy = pasos_obra_hoy(pulso.get("hechos") or {})
+            permitidas = [a for a in defs.get("accionObra", {}).get("enum", []) if a in hoy]
             if permitidas:
                 obra_props["accion"] = {"enum": permitidas}
+                if isinstance(taller, dict) and "abrir" not in permitidas:
+                    _estrechar_obra_en_taller(obra_schema, taller)
             else:
                 props.pop("obra", None)
+
+    semillas_prop = props.get("semillas")
+    if isinstance(semillas_prop, dict):
+        cupo = cupo_semillas(pulso)
+        if cupo > 0:
+            semillas_prop["maxItems"] = min(cupo, int(semillas_prop.get("maxItems") or cupo))
+        else:
+            props.pop("semillas")
 
     agenda_prop = esquema.get("properties", {}).get("agenda")
     if isinstance(agenda_prop, dict):
@@ -841,6 +853,21 @@ def crear_modelo(
     if proveedor in {"openai", "anthropic", "gemini", "google", "local", "bedrock"}:
         return ModeloProveedorConfigurado(cfg, transport=transport, client=client, bedrock_invoker=bedrock_invoker)
     raise ErrorModeloError(f"Proveedor de modelo desconocido: '{cfg.proveedor}'.")
+
+
+def _estrechar_obra_en_taller(obra_schema: dict[str, Any], taller: dict[str, Any]) -> None:
+    """Con un proyecto abierto, el formato y las partes son los suyos y un cuadro pide `instruccion_visual`."""
+    props = obra_schema["properties"]
+    if isinstance(taller.get("id"), str):
+        obra_schema["required"] = _deduplicar([*(obra_schema.get("required") or []), "obra_id"])
+    if isinstance(taller.get("formato"), str):
+        props["formato"] = {"enum": [taller["formato"]]}
+    partes = _deduplicar(p["id"] for p in taller.get("plan") or [] if isinstance(p, dict) and isinstance(p.get("id"), str))
+    if partes:
+        props["parte"] = {"enum": partes}
+    if taller.get("formato") in FORMATOS_CUADRO and "trabajar" in props["accion"]["enum"]:
+        obra_schema["if"] = {"properties": {"accion": {"const": "trabajar"}}}
+        obra_schema["then"] = {"required": ["parte", "instruccion_visual"]}
 
 
 def _estrechar_exposicion(props: dict[str, Any], exposicion: Any) -> None:

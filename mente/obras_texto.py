@@ -359,6 +359,45 @@ def _llamar(
     return _parsear_objeto(bruto) or {}
 
 
+_ENCABEZADOS_GENERICOS = frozenset(
+    {"intro", "introduction", "introduccion", "introducción", "conclusion", "conclusión", "interlude", "interludio",
+     "epilogue", "epilogo", "epílogo", "prologue", "prologo", "prólogo"}
+)
+_ENCABEZADO_NUMERADO = re.compile(r"(part|parte|section|seccion|sección|chapter|capitulo|capítulo)\s+(\d+|[ivx]+)", re.IGNORECASE)
+
+
+def _separar_rotulo(linea: str) -> tuple[str, bool, str]:
+    """Descompone una línea en `(rótulo, va_marcado, resto)`: «**Part 1:** Llueve» → («part 1», True, «Llueve»)."""
+    limpia = linea.strip()
+    sin_marcas = re.sub(r"^(?:#{1,6}\s+|\*{1,3}|_{1,3})", "", limpia)
+    marcada = sin_marcas != limpia
+    cabeza, separador, resto = sin_marcas.partition(":")
+    if separador:
+        return cabeza.strip(" *_").replace("_", " ").lower(), True, resto.strip().lstrip("*_").strip()
+    return sin_marcas.strip(" *_").replace("_", " ").lower(), marcada, ""
+
+
+def quitar_encabezados(texto: str, plan: list[Any] | None) -> str:
+    """Quita del texto literario los rótulos del plan («## Intro», «**Part 1**», «Conclusion:»).
+
+    Son andamiaje del modelo, no obra, y el motor los rechaza como nombres sin anclar (R-15).
+    """
+    ids_plan = {
+        str(p["id"]).replace("_", " ").strip().lower() for p in plan or [] if isinstance(p, dict) and p.get("id")
+    }
+    lineas: list[str] = []
+    for linea in texto.splitlines():
+        rotulo, marcado, resto = _separar_rotulo(linea)
+        generico = rotulo in _ENCABEZADOS_GENERICOS or _ENCABEZADO_NUMERADO.fullmatch(rotulo) is not None
+        # Un id del plan puede ser también un verso de una palabra: solo es rótulo si va marcado.
+        if (generico and (marcado or not resto)) or (rotulo in ids_plan and marcado):
+            if resto:
+                lineas.append(resto)
+            continue
+        lineas.append(linea)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).strip()
+
+
 def _limpiar(obra: dict[str, Any]) -> dict[str, Any]:
     limpia = {k: v for k, v in obra.items() if k != "estado" and v not in (None, "", [])}
     return limpia
@@ -418,7 +457,7 @@ def _elaborar_obra_texto_interno(
                 critica = t("cita al menos un detalle concreto de la escena, tus recuerdos o tu cuaderno")
                 texto_propuesto = ""
                 continue
-            obra["texto"] = texto_propuesto
+            obra["texto"] = quitar_encabezados(texto_propuesto, obra.get("plan") or taller.get("plan")) or texto_propuesto
             obra["intentos"] = min(MAX_INTENTOS_AUTOCRITICA, max(1, intento))
             if accion == "trabajar" and not obra.get("parte"):
                 pendiente = next(
@@ -470,7 +509,7 @@ def _elaborar_obra_texto_interno(
         if aplicado is None:
             return None, llamadas
         llamadas += 1
-        texto_revisado = str(aplicado.get("texto") or "").strip()
+        texto_revisado = quitar_encabezados(str(aplicado.get("texto") or ""), taller.get("plan"))
         if not texto_revisado or texto_revisado == texto_base:
             return None, llamadas
         obra.update({"cambios": cambios, "texto": texto_revisado, "intentos": 2})

@@ -22,6 +22,7 @@ from mente.reflexion import (
     filtrar_reflexiones,
     validar_reflexiones,
 )
+from mente.reparacion import reparar_y_validar
 
 ESQUEMA_PASO_INTERMEDIO: dict[str, Any] = {
     "type": "object",
@@ -355,8 +356,15 @@ def ejecutar_cadena(
                     paso_resuelto = True
                     break
             else:
-                candidata = _ordenar_respuesta_pulso(datos, pulso)
-                errores_esquema = validar_respuesta_estrechada(pulso, candidata, esquema_paso)
+                candidata, errores_esquema, evento = reparar_y_validar(
+                    pulso,
+                    _ordenar_respuesta_pulso(datos, pulso),
+                    esquema_paso,
+                    validar_respuesta_estrechada,
+                    ultimo_intento=intento == reintentos,
+                )
+                if evento is not None and al_registrar_evento is not None:
+                    al_registrar_evento(evento)
                 motivos_origen = validar_reflexiones(pulso, candidata) if es_acostarse else []
                 errores_paso = [
                     *errores_esquema,

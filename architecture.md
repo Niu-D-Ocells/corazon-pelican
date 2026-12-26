@@ -449,6 +449,9 @@ loop:
   cursor = último id
 ```
 
+* **Un servicio por personaje (CP-421).** Con `CORAZON_PERSONAJE` o `--personaje`, la mente atiende solo
+  los pulsos de ese personaje; el cursor avanza por todos. Sin indicarlo, un único proceso atiende a
+  todos. Todo personaje gobernado necesita una de las dos cosas: si no, nadie contesta a sus pulsos.
 * **Esquema por pulso (P-11):** `estrechar` convierte el esquema general en uno propio del pulso,
   con listas cerradas sacadas del propio pulso: acciones disponibles, ids de lugares, de
   entidades en escena, de hitos de la agenda y de obras del portafolio. Si el proveedor hace
@@ -464,6 +467,9 @@ loop:
   `memoria.reflexiones` con `texto` y `origen_diario`. El validador de Core comprueba el pulso,
   la época y cada referencia. Los mensajes anteriores conservan `diario_dia` y `memoria.recordar`.
   CP-206 conectará este contrato con la memoria persistida. CP-305 observará la elección ejecutada en el juego.
+* **Campos prescindibles (CP-421).** `mente/reparacion.py` corrige sin otra llamada lo que el motor ya
+  sabe (obra en curso, cupo de semillas, forma de la agenda). Si `obra`, `semillas`, `agenda`, `talla`
+  o `exposicion` siguen mal tras el reintento, se omiten y el pensamiento se conserva.
 * **Recuperación de memoria:** puntuación por recencia × importancia × relevancia respecto a la
   escena (inspirada en *Generative Agents*, Park et al., 2023).
 * **Cadenas (GSS §4.1):** un pulso de hito con `forma: cadena` (siempre `despertar` y

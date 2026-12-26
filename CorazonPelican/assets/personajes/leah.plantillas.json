@@ -53,6 +53,16 @@
       "No hay nubes que velen el aire.",
       "El ambiente está claro y sereno."
     ],
+    "soleado_noche": [
+      "La noche está despejada y tranquila.",
+      "El aire de la noche llega claro y sin nubes.",
+      "La noche acompaña con cielo abierto."
+    ],
+    "despejado_noche": [
+      "El cielo nocturno se mantiene limpio.",
+      "No hay nubes que velen las estrellas.",
+      "La noche está clara y serena."
+    ],
     "lluvia": [
       "Cae una lluvia pareja y constante.",
       "La lluvia golpea de forma continua alrededor.",

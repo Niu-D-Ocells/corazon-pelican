@@ -23,7 +23,7 @@ v1:     F0 ──► F1 Sensorio ──► F2 Pulsión+mente ──► F3 Cuerpo
                        ── CP-010/014 (conversación, texto libre) ──┘
 
 Escultura de mesa (ADR-0007): CP-411 en curso ──► CP-412 modelo por pasadas (dormida)
-Obra como proceso (ADR-0009): CP-415 fases (implementada; falta corrida real) ──► CP-416 minimodelos visuales (v1 entrenada: tallista utilizable, pintor necesita boceto)
+Obra como proceso (ADR-0009): CP-415 fases (implementada; corrida real corregida en CP-421) ──► CP-416 minimodelos visuales (v1 entrenada: tallista utilizable, pintor necesita boceto)
                               └──► CP-417 ver y recibir obras en el juego (implementada; falta prueba 🎮) ──► CP-418 obras expuestas en casa (ADR-0010; falta prueba 🎮)
 
 Fase 2 (en marcha · P-13):
@@ -37,15 +37,16 @@ acuerdo [`P-13`](../docs/decisiones.md)).
 
 ## Tareas listas
 
-Tras la auditoría del runtime AWS (`2026-12-08`, ver informe en `docs/verifications/2026-12-08-auditoria-runtime-rutinas-y-canvas.md`), quedan abiertas **7 tareas técnicas** ejecutables sin juego vivo para corregir coherencia de rutinas/sensorio/obras y articular el menú Canvas de Discord:
+Las 7 tareas de la auditoría del `2026-12-08` están hechas. La comprobación del servidor del `2026-12-26`
+([informe](../docs/verifications/2026-12-26-runtime-0.3.2-obras-y-mentes.md)) abrió `CP-421`.
 
-| Prioridad | Tareas por hito e identificador |
+| Prioridad | Tareas |
 |---|---|
-| P1 | `CP-112` (sensorio temporal, luz/noche, energía y ruido), `CP-217` (bucle `TerminarPlanIntencion`, `AgendaDia` e `IntencionActiva`), `CP-218` (rechazos locales, `idioma_interior` y rutinas Leah/Elliott), `CP-414` (obras literarias y rotación de `TallaMesa`), `CP-614` (API lectura extendida + `pelican-ops`), `CP-615` (Canvas Discord: obras, talla, `farmer:<PlayerId>`, valencia y fechas) — además de `CP-606` en curso a falta de prueba multijugador en vivo 🎮 |
-| P2 | `CP-616` (Canvas Discord: `Routine & Schedule`, `Bonds & Mail`, `Valley Pulse` y mejoras de `Pulse`/`Diary`) — además de `CP-411` escultura en mesa en curso a falta del punto 6 en slot DEV 🎮, `CP-208` corrida 12 h en Pelican 🎮, `CP-504`/`CP-014` teclado/IME físico en vivo 🎮 y `CP-507` latencia en vanilla con proveedor real 🎮 |
-| P3 | `CP-603` sesión de encuentro · Pelican, humano y granjero de Voyager con Leah 🎮 |
-
-En Fase 2 (`P-13` / `ADR-0007`), `CP-410` (Elliott y obras en texto) queda completada como primera entrega y `CP-412` (modelo de talla por pasadas) depende de cerrar `CP-411`.
+| P1 | `CP-421` (implementada en 0.3.3; falta desplegar motor y mente juntos y medir una semana). De ella depende cerrar `CP-415` |
+| P1 🎮 | `CP-417` y `CP-418` prueba en vivo; `CP-606` prueba multijugador |
+| P2 🎮 | `CP-411` punto 6 en slot DEV, `CP-208` corrida de 12 h en Pelican, `CP-504`/`CP-014` teclado e IME físicos, `CP-507` latencia con proveedor real |
+| P2 | `CP-416` decisión sobre los minimodelos visuales |
+| P3 🎮 | `CP-603` sesión de encuentro |
 
 ## Tareas
 
@@ -116,6 +117,7 @@ En Fase 2 (`P-13` / `ADR-0007`), `CP-410` (Elliott y obras en texto) queda compl
 | [CP-418](tareas/CP-418-obras-expuestas-en-casa.md) | Obras expuestas en casa · el personaje expone o retira, mueble protegido y menú bidireccional para el jugador | F4 | P1 | CP-417, CP-415, CP-403 | en-curso |
 | [CP-419](tareas/CP-419-obras-en-paneles-externos.md) | Obras en los paneles externos · cuaderno, exposición y sprites en /memoria para Valley Pulse | F4 | P2 | CP-415, CP-416, CP-418 | en-curso |
 | [CP-420](tareas/CP-420-obras-archivadas.md) | Obras archivadas · estado archivada, archivo por configuración y criba de las obras previas de Elliott | F4 | P2 | CP-415, CP-419 | en-curso |
+| [CP-421](tareas/CP-421-obras-que-terminan-y-una-mente-por-personaje.md) | Obras que terminan y una mente por personaje · fin del abandono forzado, pulsos sin duplicar y respuestas que no se pierden por un campo prescindible | F4 | P1 | CP-415, CP-218 | en-curso |
 | [CP-501](tareas/CP-501-actos-validador.md) | Actos de habla y validador «todos válidos o ninguno» | F5 | P1 | CP-107, CP-301 | hecha |
 | [CP-502](tareas/CP-502-compromisos.md) | Compromisos con plazo cuya saliencia sube hasta provocar una pulsión | F5 | P1 | CP-501, CP-201, CP-202 | hecha |
 | [CP-503](tareas/CP-503-dialogo-intercepcion.md) | DialogoModule · reflejo inmediato, respuesta pensada y caída a vanilla 🎮 | F5 | P1 | CP-010, CP-501, CP-304 | hecha |

@@ -53,6 +53,16 @@
       "No clouds veil the air.",
       "The air is clear and serene."
     ],
+    "soleado_noche": [
+      "The night sky is clear and calm.",
+      "The night air comes through clear and cloudless.",
+      "The night keeps you company under an open sky."
+    ],
+    "despejado_noche": [
+      "The night sky stays clean.",
+      "No clouds veil the stars.",
+      "The night air is clear and serene."
+    ],
     "lluvia": [
       "A steady, even rain is falling.",
       "The rain beats continuously all around.",
@@ -98,9 +108,9 @@
   },
   "lugar": {
     "actual": [
-      "You are in {lugar}.",
-      "You find yourself in {lugar}.",
-      "For now you are in {lugar}."
+      "You are at {lugar}.",
+      "You find yourself at {lugar}.",
+      "For now you are at {lugar}."
     ],
     "sin_lugar": []
   },
@@ -258,9 +268,9 @@
       "You make your way slowly toward {lugar}."
     ],
     "sentarse": [
-      "You sit down in {lugar} to catch your breath.",
-      "You look for a seat in {lugar}.",
-      "You settle in {lugar} for a while."
+      "You sit down at {lugar} to catch your breath.",
+      "You look for a seat at {lugar}.",
+      "You settle at {lugar} for a while."
     ],
     "mirar": [
       "You rest your gaze on {objetivo}.",

@@ -140,7 +140,7 @@ public class ObraTextoTests
         Assert.Equal(FasesObra.Borrador, enTaller.GetProperty("fase").GetString());
         Assert.Equal(primeraEstrofa, enTaller.GetProperty("texto").GetString());
         Assert.Equal("mañana la espuma", enTaller.GetProperty("nota_proxima_sesion").GetString());
-        Assert.Equal(new[] { AccionesObra.Abandonar }, AccionesOfrecidas(segundo));
+        Assert.Empty(AccionesOfrecidas(segundo));
         var citable = Assert.Single(segundo.Obras!);
         Assert.Equal(EstadosObra.EnCurso, citable.Estado);
         Assert.Contains("(borrador)", citable.Prosa, StringComparison.Ordinal);
@@ -546,7 +546,7 @@ public class ObraTextoTests
             Decision = decision,
         });
         Assert.Contains(resCerrarPronto.Motivos!, m => m.Codigo == "obra_sin_revisar");
-        Assert.Equal(new[] { AccionesObra.Abandonar }, AccionesOfrecidas(p69));
+        Assert.Empty(AccionesOfrecidas(p69));
 
         // Día 70: revisión con cambios concretos; sin cambios no cuenta como revisión.
         var (p70, resSinCambios) = this.Responder(motor, 70, new ObraPropuesta
@@ -626,6 +626,57 @@ public class ObraTextoTests
         Assert.Null(GestorPortafolio.ProyectoActivo(estado));
         var semilla = Assert.Single(estado.Cuaderno!);
         Assert.Contains("Diario de la cabaña", semilla.Texto, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Abandonar_nunca_es_el_unico_paso_y_no_se_acepta_tras_la_sesion_ni_en_reposo()
+    {
+        var perfil = CargarPerfil("elliott");
+        var estado = new EstadoPersonaje();
+        var motor = new MotorHabitante(perfil, CargarPlantillas("elliott"), estado) { Epoca = "ep-elliott-espera" };
+        SembrarCuaderno(estado, 60);
+        var decision = Decision("Diario de la cabaña", "la cabaña junto al mar");
+        this.Responder(motor, 61, new ObraPropuesta
+        {
+            Accion = AccionesObra.Abrir,
+            Formato = "poema",
+            Decision = decision,
+            Plan = Plan("llegada", "regreso"),
+            Parte = "llegada",
+            Texto = "Llego a la cabaña junto al mar.",
+        });
+        var obra = Assert.Single(estado.Portafolio);
+        var abandonar = new ObraPropuesta
+        {
+            Accion = AccionesObra.Abandonar,
+            ObraId = obra.ObraId,
+            Formato = "poema",
+            Decision = decision,
+        };
+
+        // Mismo día de la sesión: el motor no ofrece nada y rechaza tirar lo recién escrito.
+        Assert.Empty(GestorPortafolio.AccionesPermitidas(estado, perfil, 61));
+        Assert.Equal("sesion_obra_hoy", GestorPortafolio.ValidarPropuesta(abandonar, perfil, estado, 61)!.Codigo);
+
+        // Al día siguiente puede seguir o dejarlo, y la decisión completa viaja con la obra.
+        Assert.Equal(new[] { AccionesObra.Trabajar, AccionesObra.Abandonar }, GestorPortafolio.AccionesPermitidas(estado, perfil, 62));
+        Assert.Null(GestorPortafolio.ValidarPropuesta(abandonar, perfil, estado, 62));
+        Assert.Equal(decision.Composicion, GestorPortafolio.ProyectarObraEnTaller(estado)!.Decision!.Composicion);
+
+        this.Responder(motor, 62, new ObraPropuesta
+        {
+            Accion = AccionesObra.Trabajar,
+            ObraId = obra.ObraId,
+            Formato = "poema",
+            Decision = decision,
+            Parte = "regreso",
+            Texto = "Llego a la cabaña junto al mar.\n\nVuelvo por la orilla.",
+        });
+        Assert.Equal(FasesObra.Reposo, obra.Fase);
+        Assert.Empty(GestorPortafolio.AccionesPermitidas(estado, perfil, 63));
+        Assert.Equal("obra_en_reposo", GestorPortafolio.ValidarPropuesta(abandonar, perfil, estado, 63)!.Codigo);
+        Assert.Contains(AccionesObra.Abandonar, GestorPortafolio.AccionesPermitidas(estado, perfil, obra.ReposoHasta!.Value));
+        Assert.Null(GestorPortafolio.ValidarPropuesta(abandonar, perfil, estado, obra.ReposoHasta!.Value));
     }
 
     [Fact]

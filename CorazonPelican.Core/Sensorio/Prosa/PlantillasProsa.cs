@@ -198,8 +198,17 @@ namespace CorazonPelican.Core.Sensorio.Prosa
         internal string NombreEstacion(string clave)
             => this.Estaciones.TryGetValue(clave, out var nombre) && !string.IsNullOrWhiteSpace(nombre) ? nombre : clave;
 
-        internal IReadOnlyList<string> VariantesClima(string clima)
+        /// <summary>Variantes del clima; de noche prefiere <c>{clima}_noche</c> si la plantilla la trae.</summary>
+        internal IReadOnlyList<string> VariantesClima(string clima, string? franja = null)
         {
+            if (franja is "noche" or "noche_tardia"
+                && !string.IsNullOrWhiteSpace(clima)
+                && this.Climas.TryGetValue($"{clima}_noche", out var nocturnas)
+                && nocturnas.Count > 0)
+            {
+                return nocturnas;
+            }
+
             if (!string.IsNullOrWhiteSpace(clima) && this.Climas.TryGetValue(clima, out var especificas) && especificas.Count > 0)
             {
                 return especificas;

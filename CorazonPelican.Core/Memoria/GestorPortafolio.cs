@@ -130,7 +130,10 @@ namespace CorazonPelican.Core.Memoria
         public static ObraPortafolio? ProyectoActivo(EstadoPersonaje? estado)
             => estado?.Portafolio.LastOrDefault(o => o is not null && o.EsProyectoActivo());
 
-        /// <summary>Pasos del proceso que el motor aceptaría hoy; alimenta <c>hechos.acciones_obra</c>.</summary>
+        /// <summary>
+        /// Pasos del proceso que el motor aceptaría hoy; alimenta <c>hechos.acciones_obra</c>. Abandonar nunca es
+        /// el único: tras la sesión del día o durante el reposo la obra espera, no se tira (CP-421).
+        /// </summary>
         public static List<string> AccionesPermitidas(EstadoPersonaje estado, PerfilPersonaje perfil, int dia)
         {
             var acciones = new List<string>();
@@ -186,7 +189,11 @@ namespace CorazonPelican.Core.Memoria
                     break;
             }
 
-            acciones.Add(AccionesObra.Abandonar);
+            if (acciones.Count > 0)
+            {
+                acciones.Add(AccionesObra.Abandonar);
+            }
+
             return acciones;
         }
 
@@ -205,6 +212,7 @@ namespace CorazonPelican.Core.Memoria
                 Formato = activo.Formato,
                 Titulo = string.IsNullOrWhiteSpace(activo.Decision?.Titulo) ? activo.ObraId : activo.Decision.Titulo.Trim(),
                 Tema = string.IsNullOrWhiteSpace(activo.Decision?.Tema) ? null : activo.Decision.Tema.Trim(),
+                Decision = DecisionCompleta(activo.Decision) ? activo.Decision : null,
                 Fase = activo.Fase ?? FasesObra.Borrador,
                 Plan = (activo.Plan ?? new List<ParteObra>())
                     .Select(p => new ParteObra { Id = p.Id, Intencion = p.Intencion, Estado = p.Estado })
@@ -253,13 +261,7 @@ namespace CorazonPelican.Core.Memoria
                     $"el formato «{propuesta.Formato}» no pertenece a tu repertorio");
             }
 
-            var d = propuesta.Decision;
-            if (d is null
-                || string.IsNullOrWhiteSpace(d.Titulo)
-                || string.IsNullOrWhiteSpace(d.Tema)
-                || string.IsNullOrWhiteSpace(d.Composicion)
-                || string.IsNullOrWhiteSpace(d.Paleta)
-                || string.IsNullOrWhiteSpace(d.Nota))
+            if (!DecisionCompleta(propuesta.Decision))
             {
                 return new MotivoRechazo(
                     "decision_incompleta",
@@ -330,13 +332,23 @@ namespace CorazonPelican.Core.Memoria
                     $"«{idBuscado}» es un {existente.Formato}; no puede cambiar de formato a mitad de proceso");
             }
 
-            if (accion == AccionesObra.Abandonar)
-            {
-                return null;
-            }
-
             var sesionHoy = diaActual is int dia && existente.UltimaSesionDia == dia;
             var reposoCumplido = existente.ReposoHasta is null || (diaActual is int diaR && diaR >= existente.ReposoHasta);
+
+            if (accion == AccionesObra.Abandonar)
+            {
+                if (diaActual is null)
+                {
+                    return null;
+                }
+
+                if (existente.Fase == FasesObra.Reposo && !reposoCumplido)
+                {
+                    return EnReposo(existente);
+                }
+
+                return existente.Fase == FasesObra.Borrador && sesionHoy ? SesionYaHecha(existente) : null;
+            }
 
             if (accion == AccionesObra.Trabajar)
             {
@@ -363,10 +375,7 @@ namespace CorazonPelican.Core.Memoria
             {
                 if (existente.Fase == FasesObra.Reposo && !reposoCumplido)
                 {
-                    return new MotivoRechazo(
-                        "obra_en_reposo",
-                        "obra.accion",
-                        $"«{existente.Decision?.Titulo}» reposa hasta el día {existente.ReposoHasta}; míralo con ojos frescos entonces");
+                    return EnReposo(existente);
                 }
 
                 if (existente.Fase is not (FasesObra.Reposo or FasesObra.Revision))
@@ -536,11 +545,25 @@ namespace CorazonPelican.Core.Memoria
             return null;
         }
 
+        private static bool DecisionCompleta(DecisionObra? d)
+            => d is not null
+                && !string.IsNullOrWhiteSpace(d.Titulo)
+                && !string.IsNullOrWhiteSpace(d.Tema)
+                && !string.IsNullOrWhiteSpace(d.Composicion)
+                && !string.IsNullOrWhiteSpace(d.Paleta)
+                && !string.IsNullOrWhiteSpace(d.Nota);
+
         private static MotivoRechazo FaseNoAdmite(string accion, ObraPortafolio obra)
             => new(
                 "fase_no_admite",
                 "obra.accion",
                 $"«{obra.Decision?.Titulo}» está en fase {obra.Fase}; no admite {accion}");
+
+        private static MotivoRechazo EnReposo(ObraPortafolio obra)
+            => new(
+                "obra_en_reposo",
+                "obra.accion",
+                $"«{obra.Decision?.Titulo}» reposa hasta el día {obra.ReposoHasta}; míralo con ojos frescos entonces");
 
         private static MotivoRechazo SesionYaHecha(ObraPortafolio obra)
             => new(
