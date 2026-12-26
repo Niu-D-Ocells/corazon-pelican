@@ -22,7 +22,7 @@
       "Llega el mediodía a mitad de este día de {estacion}."
     ],
     "tarde": [
-      "Avanza la tarde en pleno {estacion}.",
+      "Avanza la tarde en este día de {estacion}.",
       "Es media tarde de {estacion}.",
       "Transcurre con calma la tarde de {estacion}."
     ],

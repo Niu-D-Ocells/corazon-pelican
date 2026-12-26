@@ -24,7 +24,7 @@
     "tarde": [
       "Avanza la tarde de {estacion}.",
       "Es media tarde de {estacion}.",
-      "Transcurre la tarde en pleno {estacion}."
+      "Transcurre la tarde en esta jornada de {estacion}."
     ],
     "atardecer": [
       "Es última hora de la tarde de {estacion}.",

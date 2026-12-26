@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -35,7 +36,7 @@ from mente.modelos import (
 from mente.obras_texto import FORMATOS_TEXTO, elaborar_obra_texto
 from mente.obras_visuales import FORMATOS_VISUALES, elaborar_obra_visual
 from mente.recuperacion import recuperar_recuerdos
-from mente.reparacion import reparar_y_validar
+from mente.reparacion import omitir_prescindibles, reparar_y_validar
 
 
 class ConflictoEpocaError(RuntimeError):
@@ -895,6 +896,39 @@ class CicloMente:
                 {"tipo": "sprite_no_subido", "pulso_id": pulso.get("id"), "epoca": epoca, "obra_id": obra_id, "error": str(exc)}
             )
 
+    def _enviar_respuesta(
+        self, pulso: dict[str, Any], respuesta: dict[str, Any], *, ultimo_envio: bool
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Envía al motor. Si solo rechaza campos prescindibles, los quita y reenvía sin gastar otra llamada.
+
+        El pulso puede llegar con datos ya viejos (p. ej. el cupo del cuaderno, si otro pulso casi simultáneo lo
+        gastó). Un paso de obra se reformula antes de renunciar a él. Devuelve `(resultado, respuesta enviada)`.
+        """
+        resultado = self.cliente.enviar_respuesta(respuesta)
+        if resultado.get("estado") == "aceptada":
+            return resultado, respuesta
+        motivos = [m for m in resultado.get("motivos") or [] if isinstance(m, dict)]
+        campos = [re.split(r"[.\[/]", str(m.get("campo") or ""), maxsplit=1)[0] for m in motivos]
+        if _es_rechazo_no_reformulable(motivos) or ("obra" in campos and not ultimo_envio):
+            return resultado, respuesta
+        reducida = omitir_prescindibles(respuesta, campos)
+        if reducida is None or reducida[0] == respuesta:
+            return resultado, respuesta
+
+        if "obra" in reducida[1]:
+            self._sprites_pendientes.pop((str(pulso["epoca"]), int(pulso["id"])), None)
+        self.telemetria.registrar(
+            {
+                "tipo": "campo_omitido",
+                "pulso_id": pulso.get("id"),
+                "epoca": pulso.get("epoca"),
+                "motivo_pulso": pulso.get("motivo"),
+                "campos": reducida[1],
+                "errores": [f"{m.get('campo')}: {m.get('codigo')}" for m in motivos],
+            }
+        )
+        return self.cliente.enviar_respuesta(reducida[0]), reducida[0]
+
     def procesar_pulso(
         self,
         pulso: dict[str, Any],
@@ -950,7 +984,8 @@ class CicloMente:
                 errores_locales=errores,
             )
 
-        resultado_motor = self.cliente.enviar_respuesta(respuesta)
+        puede_reformular = self.max_reformulaciones > 0 and self._puede_llamar_modelo(motivo, cadena)
+        resultado_motor, respuesta = self._enviar_respuesta(pulso, respuesta, ultimo_envio=not puede_reformular)
         estado_motor = resultado_motor.get("estado")
         if estado_motor == "aceptada":
             self._subir_sprite_pendiente(pulso, resultado_motor)
@@ -999,7 +1034,7 @@ class CicloMente:
                 motivos_rechazo=motivos,
             )
 
-        if self.max_reformulaciones <= 0 or not self._puede_llamar_modelo(motivo, cadena):
+        if not puede_reformular:
             if self.max_reformulaciones > 0:
                 self._registrar_salto_presupuesto(pulso=pulso, es_cadena=cadena, reformulacion=True)
             return ResultadoPulso(
@@ -1032,7 +1067,7 @@ class CicloMente:
                 errores_locales=errores_ref,
             )
 
-        resultado_ref = self.cliente.enviar_respuesta(respuesta_ref)
+        resultado_ref, respuesta_ref = self._enviar_respuesta(pulso, respuesta_ref, ultimo_envio=True)
         if resultado_ref.get("estado") == "aceptada":
             self._subir_sprite_pendiente(pulso, resultado_ref)
             if respuesta_ref.get("memoria") or respuesta_ref.get("humor"):

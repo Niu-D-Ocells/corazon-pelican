@@ -75,6 +75,17 @@ public class EscenaDeterministaTests
         Assert.Same(plantillas.Climas["lluvia"], plantillas.VariantesClima("lluvia", "noche"));
     }
 
+    [Theory]
+    [InlineData("leah.plantillas.json")]
+    [InlineData("elliott.plantillas.json")]
+    public void Ninguna_plantilla_concuerda_en_genero_con_la_estacion(string fichero)
+    {
+        // «primavera» es femenina y las demás no: «en pleno {estacion}» falla una estación de cada cuatro.
+        var json = File.ReadAllText(Repo.Ruta("CorazonPelican", "assets", "personajes", fichero));
+
+        Assert.DoesNotMatch(@"(?i)\b(plen[oa]|tod[oa]|est[ea]|el|la|una?|nuev[oa]) \{estacion\}", json);
+    }
+
     [Fact]
     public void Plantillas_también_se_deserializan_con_newtonsoft()
     {

@@ -188,6 +188,50 @@ def test_el_sprite_se_sube_tambien_si_el_cierre_llega_en_una_reformulacion(tmp_p
     assert ciclo._sprites_pendientes == {}
 
 
+def _rechazo(codigo: str, campo: str) -> dict[str, Any]:
+    return {"estado": "rechazada", "motivos": [{"codigo": codigo, "campo": campo, "prosa": "no"}]}
+
+
+@pytest.mark.parametrize(
+    ("codigo", "campo"), [("cupo_semillas_dia", "semillas"), ("mencion_no_anclada", "semillas[0]")]
+)
+def test_si_el_motor_solo_rechaza_el_cuaderno_se_reenvia_sin_el(tmp_path: Path, codigo: str, campo: str) -> None:
+    pulso = _pulso_leah_lago(pulso_id=7, epoca="ep-421")
+    ciclo, motor, modelo, eventos = _ciclo(
+        tmp_path, [pulso], [{"pensamiento": "El agua está quieta.", "semillas": ["el agua quieta", "la orilla"]}]
+    )
+    motor.al_recibir_respuesta = lambda r: _rechazo(codigo, campo) if "semillas" in r else {"estado": "aceptada"}
+
+    resultado = ciclo.ejecutar_paso()[0]
+    assert resultado.estado == "aceptada"
+    assert resultado.respuesta is not None and "semillas" not in resultado.respuesta
+    assert len(modelo.llamadas) == 1, "no hace falta otra llamada al modelo"
+    assert [e["errores"] for e in eventos() if e["tipo"] == "campo_omitido"] == [[f"{campo}: {codigo}"]]
+
+
+def test_un_paso_de_obra_rechazado_se_reformula_antes_de_renunciar_a_el(tmp_path: Path) -> None:
+    pulso = _pulso_boceto(["trabajar", "abandonar"])
+    paso = {"pensamiento": "Sigo.", "obra": {"accion": "trabajar", "instruccion_visual": "vetas junto al agua"}}
+    ciclo, motor, modelo, _ = _ciclo(tmp_path, [pulso], [paso, paso])
+    motor.al_recibir_respuesta = lambda r: (
+        _rechazo("mencion_no_anclada", "obra.instruccion_visual") if "obra" in r else {"estado": "aceptada"}
+    )
+
+    assert ciclo.ejecutar_paso()[0].estado == "aceptada"
+    assert len(modelo.llamadas) == 2
+    assert ["obra" in r for r in motor.respuestas_recibidas] == [True, True, False]
+
+
+@pytest.mark.parametrize("rechazo", [("lugar_ocupado", "plan[0]"), ("pulso_obsoleto", "basada_en")])
+def test_lo_que_no_es_prescindible_sigue_siendo_todo_o_nada(tmp_path: Path, rechazo: tuple[str, str]) -> None:
+    respuesta = {"pensamiento": "El agua está quieta.", "semillas": ["el agua quieta"]}
+    ciclo, motor, _, _ = _ciclo(tmp_path, [_pulso_leah_lago(pulso_id=8, epoca="ep-421")], [respuesta, respuesta])
+    motor.al_recibir_respuesta = lambda _: _rechazo(*rechazo)
+
+    assert ciclo.ejecutar_paso()[0].estado == "rechazada_motor"
+    assert all("semillas" in r for r in motor.respuestas_recibidas)
+
+
 def test_los_rotulos_del_plan_no_entran_en_la_obra() -> None:
     plan = [{"id": "intro"}, {"id": "light_patterns"}, {"id": "orilla"}]
     texto = "Whispers\n\n## Intro\nThe sea.\n\n**Part 2:** The salt.\n\nLight_patterns: The gold.\n\nOrilla\n\nConclusion\nIt ends: slowly."
