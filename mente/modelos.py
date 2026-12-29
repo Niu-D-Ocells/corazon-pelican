@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
@@ -213,6 +215,8 @@ def estrechar_esquema(
                 mem_props.pop("reflexiones", None)
             memoria_schema.pop("oneOf", None)
             memoria_schema["required"] = ["recordar"]
+    elif isinstance(props.get("memoria"), dict):
+        props["memoria"]["description"] = "O `recordar` o `reflexiones`, nunca los dos a la vez."
 
     personas = _extraer_personas(pulso)
     if "impresionRelacionPropuesta" in defs:
@@ -221,6 +225,9 @@ def estrechar_esquema(
             rel_props["con"] = {"type": "string", "enum": personas}
     if not personas or not defs["idEpisodio"]["enum"]:
         props.pop("relacion", None)
+    if not defs["idEpisodio"]["enum"]:
+        # El humor debe citar un episodio: sin ninguno que citar no hay respuesta válida posible.
+        props.pop("humor", None)
 
     hechos_pulso = pulso.get("hechos") or {}
     if not pulso.get("interlocutor") and not (hechos_pulso.get("cerca") or []) and not hechos_pulso.get("regalo_recibido"):
@@ -300,8 +307,19 @@ def validar_respuesta_estrechada(
     )
 
 
+LOG = logging.getLogger(__name__)
+
+
 class ErrorModeloError(RuntimeError):
     """Error al invocar o configurar el proveedor del modelo."""
+
+
+class ErrorProveedorTransitorioError(ErrorModeloError):
+    """Saturación, corte o límite por minuto: la misma petición puede salir bien más tarde."""
+
+    def __init__(self, mensaje: str, *, espera_s: float | None = None) -> None:
+        super().__init__(mensaje)
+        self.espera_s = espera_s
 
 
 class PresupuestoTokensAgotadoError(ErrorModeloError):
@@ -321,6 +339,11 @@ class ConfigModelo:
     api_key_env: str | None = None
     base_url: str | None = None
     timeout_s: float = 30.0
+    # Plazo total por pulso para insistir ante fallos transitorios (0 = sin reintentos).
+    # No se aplica a la interlocución: ahí espera un jugador.
+    reintentos_s: float = 0.0
+    # Modelos que se prueban en orden, sin esperar, cuando falla el principal.
+    modelos_reserva: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -416,6 +439,7 @@ class FakeLLM:
 
 _ENV_POR_PROVEEDOR = {
     "openai": "OPENAI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
     "anthropic": "ANTHROPIC_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "google": "GEMINI_API_KEY",
@@ -423,6 +447,7 @@ _ENV_POR_PROVEEDOR = {
 
 _URL_BASE_POR_PROVEEDOR = {
     "openai": "https://api.openai.com/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
     "local": "http://127.0.0.1:11434/v1",
     "anthropic": "https://api.anthropic.com/v1",
     "gemini": "https://generativelanguage.googleapis.com/v1beta",
@@ -436,6 +461,34 @@ def _bedrock_cache_point_habilitado(sistema_texto: str) -> bool:
     if flag in {"0", "false", "no", "off"}:
         return False
     return len(sistema_texto) >= 1500
+
+
+def _espera_pedida(cabeceras: httpx.Headers) -> float | None:
+    """Segundos que pide el proveedor: `Retry-After`, o el fin de la ventana de `X-RateLimit-Reset` (ms)."""
+    try:
+        if cabeceras.get("retry-after"):
+            return max(0.0, float(cabeceras["retry-after"]))
+        if cabeceras.get("x-ratelimit-reset"):
+            return max(0.0, float(cabeceras["x-ratelimit-reset"]) / 1000.0 - time.time())
+    except ValueError:
+        pass
+    return None
+
+
+def _instruccion_json(esquema: dict[str, Any]) -> str:
+    return t("Responde ÚNICAMENTE con un objeto JSON válido que cumpla exactamente "
+             "este esquema JSON (sin bloques Markdown ni texto extra):\n") + json.dumps(
+        esquema, ensure_ascii=False, separators=(",", ":"))
+
+
+def _sin_vallas_markdown(texto: str) -> str:
+    """Quita las vallas ```json con las que algunos modelos envuelven la respuesta."""
+    texto = texto.strip()
+    if texto.startswith("```"):
+        lineas = texto.splitlines()
+        if len(lineas) >= 3 and lineas[-1].strip().startswith("```"):
+            return "\n".join(lineas[1:-1]).strip()
+    return texto
 
 
 class ModeloProveedorConfigurado:
@@ -455,6 +508,43 @@ class ModeloProveedorConfigurado:
         self._transport = transport
         self._client = client
         self._bedrock_invoker = bedrock_invoker
+        self._limite_reintentos: float | None = None
+        # Devuelve algo verdadero si el servicio se está parando (`Event.wait`).
+        self.dormir: Callable[[float], Any] = time.sleep
+
+    def empezar_pulso(self, motivo: str) -> None:
+        """Fija el plazo de reintentos, común a todas las llamadas que necesite el pulso."""
+        plazo = 0.0 if motivo == "interlocucion" else self.config.reintentos_s
+        self._limite_reintentos = time.monotonic() + plazo
+
+    def _por_la_cadena(self, llamar: Callable[[str], Any]) -> Any:
+        """Una vuelta: el modelo principal y, si falla de forma transitoria, los de reserva."""
+        inicio = time.monotonic()
+        modelos = (self.config.modelo, *self.config.modelos_reserva)
+        for i, modelo in enumerate(modelos):
+            self.modelo = modelo  # el que consta en costes y telemetría
+            try:
+                return llamar(modelo)
+            except ErrorProveedorTransitorioError as exc:
+                LOG.info("Modelo %s no disponible: %s", modelo, exc)
+                sin_plazo = self._limite_reintentos is not None and self._limite_reintentos <= time.monotonic()
+                # Con un jugador esperando, una reserva solo sirve si el fallo ha sido rápido.
+                if i == len(modelos) - 1 or (sin_plazo and time.monotonic() - inicio > 5.0):
+                    raise
+
+    def _insistir(self, llamar: Callable[[], Any]) -> Any:
+        limite = self._limite_reintentos
+        if limite is None:
+            limite = time.monotonic() + self.config.reintentos_s
+        espera = 4.0
+        while True:
+            try:
+                return llamar()
+            except ErrorProveedorTransitorioError as exc:
+                pausa = max(espera, exc.espera_s or 0.0)
+                if time.monotonic() + pausa >= limite or self.dormir(pausa):
+                    raise
+                espera = min(espera * 2, 60.0)
 
     def _resolver_credenciales(self) -> tuple[str, str | None, str]:
         proveedor = self.config.proveedor.lower().strip()
@@ -493,12 +583,19 @@ class ModeloProveedorConfigurado:
                 ) as cliente:
                     resp = cliente.post(ruta, headers=headers, json=payload)
         except httpx.HTTPError as exc:
-            raise ErrorModeloError(
+            raise ErrorProveedorTransitorioError(
                 f"Fallo de comunicación con el proveedor '{self.config.proveedor}' ({self.config.modelo}): {exc}"
             ) from exc
 
         if resp.status_code >= 400:
             detalle = resp.text.strip().replace("\n", " ")[:240]
+            # Con el router gratuito, un 400 suele ser del modelo que ha tocado: el siguiente puede aceptarla.
+            sorteo = resp.status_code == 400 and payload.get("model") == "openrouter/free"
+            if sorteo or resp.status_code in {404, 408, 429} or resp.status_code >= 500:
+                raise ErrorProveedorTransitorioError(
+                    f"El proveedor '{self.config.proveedor}' devolvió HTTP {resp.status_code}: {detalle}",
+                    espera_s=_espera_pedida(resp.headers),
+                )
             raise ErrorModeloError(
                 f"El proveedor '{self.config.proveedor}' devolvió HTTP {resp.status_code}: {detalle}"
             )
@@ -522,18 +619,24 @@ class ModeloProveedorConfigurado:
         esquema: dict[str, Any],
         base_url: str,
         api_key: str | None,
+        modelo: str,
     ) -> dict[str, Any] | str:
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
 
+        usuario = prompt.usuario
+        if self.config.proveedor.lower().strip() == "openrouter":
+            # `openrouter/free` reparte entre modelos distintos y no todos respetan
+            # `response_format`: el esquema va también en el texto, como en Bedrock.
+            usuario = f"{usuario}\n\n{_instruccion_json(esquema)}"
         payload = {
-            "model": self.config.modelo,
+            "model": modelo,
             "temperature": self.config.temperatura,
             "max_tokens": self.config.max_tokens,
             "messages": [
                 {"role": "system", "content": prompt.sistema},
-                {"role": "user", "content": prompt.usuario},
+                {"role": "user", "content": usuario},
             ],
             "response_format": {
                 "type": "json_schema",
@@ -544,6 +647,17 @@ class ModeloProveedorConfigurado:
                 },
             },
         }
+        if self.config.proveedor.lower().strip() == "openrouter":
+            # Muchos modelos gratuitos rechazan el esquema (`uniqueItems`…): va en el texto y se valida al volver.
+            payload["response_format"] = {"type": "json_object"}
+            if not modelo.endswith((":free", "/free")):
+                # De pago se puede elegir: sin guardar los diálogos, el más rápido y con techo de precio.
+                payload["reasoning"] = {"enabled": False}
+                payload["provider"] = {
+                    "data_collection": "deny",
+                    "sort": "throughput",
+                    "max_price": {"prompt": 0.2, "completion": 0.6},
+                }
         cuerpo = self._post_json(base_url=base_url, ruta="/chat/completions", headers=headers, payload=payload)
         usage = cuerpo.get("usage")
         if isinstance(usage, dict):
@@ -558,14 +672,20 @@ class ModeloProveedorConfigurado:
                 tokens_salida=tokens_salida,
             )
 
+        if isinstance(cuerpo.get("error"), dict):
+            # OpenRouter puede responder 200 y contar dentro el fallo del proveedor.
+            raise ErrorProveedorTransitorioError(
+                f"El proveedor '{self.config.proveedor}' devolvió un error: {str(cuerpo['error'])[:240]}")
         choices = cuerpo.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ErrorModeloError("El proveedor OpenAI-compatible devolvió una respuesta sin `choices`.")
         mensaje = choices[0].get("message") if isinstance(choices[0], dict) else None
         contenido = mensaje.get("content") if isinstance(mensaje, dict) else None
+        if isinstance(contenido, str):
+            contenido = _sin_vallas_markdown(contenido)
         if isinstance(contenido, (dict, str)) and contenido != "":
             return contenido
-        raise ErrorModeloError("El proveedor OpenAI-compatible no incluyó contenido en `message.content`.")
+        raise ErrorProveedorTransitorioError("El proveedor OpenAI-compatible no incluyó contenido en `message.content`.")
 
     def _invocar_anthropic(
         self,
@@ -678,15 +798,12 @@ class ModeloProveedorConfigurado:
         prompt: PromptEnsamblado,
         esquema: dict[str, Any],
     ) -> dict[str, Any] | str:
-        instruccion_json = t("Responde ÚNICAMENTE con un objeto JSON válido que cumpla exactamente "
-                             "este esquema JSON (sin bloques Markdown ni texto extra):\n")
-        instruccion_json += json.dumps(esquema, ensure_ascii=False, separators=(",", ":"))
         sistema_blocks: list[dict[str, Any]] = [{"text": prompt.sistema}]
         usar_cache = _bedrock_cache_point_habilitado(prompt.sistema)
         if usar_cache:
             sistema_blocks.append({"cachePoint": {"type": "default"}})
 
-        user_texto = f"{prompt.usuario}\n\n{instruccion_json}"
+        user_texto = f"{prompt.usuario}\n\n{_instruccion_json(esquema)}"
         body = {
             "schemaVersion": "messages-v1",
             "system": sistema_blocks,
@@ -728,12 +845,7 @@ class ModeloProveedorConfigurado:
         texto = "".join(part.get("text", "") for part in parts if isinstance(part, dict)).strip()
         if not texto:
             raise ErrorModeloError("El proveedor Bedrock devolvió texto vacío.")
-        # Limpiar posibles fences ```json si el modelo los incluyó
-        if texto.startswith("```"):
-            lineas = texto.splitlines()
-            if len(lineas) >= 3 and lineas[-1].strip().startswith("```"):
-                texto = "\n".join(lineas[1:-1]).strip()
-        return texto
+        return _sin_vallas_markdown(texto)
 
     def _llamar_bedrock_nativo(self, model_id: str, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -802,8 +914,9 @@ class ModeloProveedorConfigurado:
         proveedor, api_key, base_url = self._resolver_credenciales()
         if proveedor == "bedrock":
             return self._invocar_bedrock(prompt, esquema)
-        if proveedor in {"openai", "local"}:
-            return self._invocar_openai_compatible(prompt, esquema, base_url, api_key)
+        if proveedor in {"openai", "openrouter", "local"}:
+            return self._insistir(lambda: self._por_la_cadena(
+                lambda modelo: self._invocar_openai_compatible(prompt, esquema, base_url, api_key, modelo)))
         if proveedor == "anthropic":
             assert api_key is not None
             return self._invocar_anthropic(prompt, esquema, base_url, api_key)
@@ -850,7 +963,7 @@ def crear_modelo(
             presupuesto_tokens_dia=cfg.presupuesto_tokens_dia,
             modelo=cfg.modelo,
         )
-    if proveedor in {"openai", "anthropic", "gemini", "google", "local", "bedrock"}:
+    if proveedor in {"openai", "openrouter", "anthropic", "gemini", "google", "local", "bedrock"}:
         return ModeloProveedorConfigurado(cfg, transport=transport, client=client, bedrock_invoker=bedrock_invoker)
     raise ErrorModeloError(f"Proveedor de modelo desconocido: '{cfg.proveedor}'.")
 

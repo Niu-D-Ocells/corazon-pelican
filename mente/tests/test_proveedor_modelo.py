@@ -5,12 +5,17 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from pathlib import Path
+
 import httpx
+import pytest
 
 from mente.cliente_motor import CicloMente, ClienteMotor, RegistroTelemetria
 from mente.costes import PresupuestoTokens
 from mente.ensamblador import PromptEnsamblado
 from mente.modelos import ConfigModelo, ErrorModeloError, crear_modelo
+from mente.modelos import estrechar_esquema
+from mente.servicio import cargar_config
 from mente.tests.test_mente import EJEMPLOS_VALIDOS, MotorSimulado, VOZ_LEAH
 
 
@@ -322,3 +327,140 @@ def test_bedrock_reintenta_sin_cache_point_si_validation_exception_lo_rechaza() 
     assert len(intentos) == 2
     assert any("cachePoint" in b for b in intentos[0]["system"])
     assert intentos[1]["system"] == [{"text": sistema_largo}]
+
+
+def test_openrouter_free_manda_el_esquema_tambien_en_el_texto_y_quita_las_vallas(monkeypatch):
+    """`openrouter/free` cambia de modelo en cada llamada: no se puede confiar solo en `response_format`."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "clave-ficticia-openrouter")
+    peticiones: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        peticiones.append(request)
+        return httpx.Response(200, json={
+            "model": "z-ai/glm-5.3:free",
+            "choices": [{"message": {"content": '```json\n{"pensamiento": "Calma."}\n```'}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 10},
+        })
+
+    modelo = crear_modelo(
+        ConfigModelo(proveedor="openrouter", modelo="openrouter/free"), transport=httpx.MockTransport(handler))
+    esquema = {"type": "object", "properties": {"pensamiento": {"type": "string"}}}
+    salida = modelo.generar(PromptEnsamblado(sistema="voz", usuario="escena"), esquema)
+
+    assert salida == '{"pensamiento": "Calma."}'
+    assert str(peticiones[0].url) == "https://openrouter.ai/api/v1/chat/completions"
+    assert peticiones[0].headers["Authorization"] == "Bearer clave-ficticia-openrouter"
+    cuerpo = json.loads(peticiones[0].content)
+    assert cuerpo["model"] == "openrouter/free"
+    assert cuerpo["messages"][1]["content"].startswith("escena") and '"pensamiento"' in cuerpo["messages"][1]["content"]
+    assert cuerpo["response_format"] == {"type": "json_object"}
+
+
+def _gemma(monkeypatch, respuestas: list[httpx.Response], reintentos_s: float = 300.0):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "clave-ficticia-openrouter")
+    esperas: list[float] = []
+    modelo = crear_modelo(
+        ConfigModelo(proveedor="openrouter", modelo="google/gemma-4-31b-it:free", reintentos_s=reintentos_s),
+        transport=httpx.MockTransport(lambda _: respuestas.pop(0)))
+    modelo.dormir = esperas.append
+    return modelo, esperas
+
+
+_BIEN = {"choices": [{"message": {"content": '{"pensamiento": "Calma."}'}}]}
+_PROMPT = PromptEnsamblado(sistema="voz", usuario="escena")
+
+
+def test_un_pensamiento_de_fondo_insiste_ante_la_saturacion(monkeypatch):
+    modelo, esperas = _gemma(monkeypatch, [
+        httpx.Response(429, headers={"Retry-After": "15"}, text="rate limited"),
+        httpx.Response(200, json={"error": {"code": 502, "message": "upstream"}}),
+        httpx.Response(200, json=_BIEN)])
+    modelo.empezar_pulso("deriva")
+    assert modelo.generar(_PROMPT, {}) == '{"pensamiento": "Calma."}'
+    assert esperas == [15.0, 8.0]
+
+
+def test_con_un_jugador_esperando_no_se_reintenta(monkeypatch):
+    modelo, esperas = _gemma(monkeypatch, [httpx.Response(429, text="x"), httpx.Response(200, json=_BIEN)])
+    modelo.empezar_pulso("interlocucion")
+    with pytest.raises(ErrorModeloError):
+        modelo.generar(_PROMPT, {})
+    assert esperas == []
+
+
+def test_no_se_insiste_si_la_espera_pedida_supera_el_plazo_ni_en_errores_definitivos(monkeypatch):
+    for respuesta in (httpx.Response(429, headers={"Retry-After": "7200"}, text="cupo diario"),
+                      httpx.Response(401, text="clave inválida")):
+        modelo, esperas = _gemma(monkeypatch, [respuesta, httpx.Response(200, json=_BIEN)])
+        modelo.empezar_pulso("hito")
+        with pytest.raises(ErrorModeloError):
+            modelo.generar(_PROMPT, {})
+        assert esperas == []
+
+
+def test_una_parada_del_servicio_corta_los_reintentos(monkeypatch):
+    modelo, _ = _gemma(monkeypatch, [httpx.Response(503, text="x"), httpx.Response(200, json=_BIEN)])
+    modelo.dormir = lambda _s: True
+    modelo.empezar_pulso("hito")
+    with pytest.raises(ErrorModeloError):
+        modelo.generar(_PROMPT, {})
+
+
+def test_la_cadena_de_reserva_va_en_orden_y_luego_espera(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "clave-ficticia-openrouter")
+    cadena = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "openrouter/free"]
+    cfg = cargar_config([], env={
+        "CORAZON_PROVEEDOR": "openrouter", "CORAZON_MODELO": cadena[0],
+        "CORAZON_MODELOS_RESERVA": ", ".join(cadena[1:]), "CORAZON_REINTENTOS_S": "300"})
+    pedidos: list[str] = []
+    esperas: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        pedidos.append(json.loads(request.content)["model"])
+        return httpx.Response(200, json=_BIEN) if len(pedidos) == 5 else httpx.Response(429, text="x")
+
+    modelo = crear_modelo(
+        ConfigModelo(proveedor=cfg.proveedor, modelo=cfg.modelo, reintentos_s=cfg.reintentos_s,
+                     modelos_reserva=cfg.modelos_reserva), transport=httpx.MockTransport(handler))
+    modelo.dormir = esperas.append
+    modelo.empezar_pulso("hito")
+    modelo.generar(_PROMPT, {})
+    assert pedidos == [*cadena, *cadena[:2]]
+    assert esperas == [4.0]
+    assert modelo.modelo == cadena[1]
+
+
+def test_un_400_del_router_gratuito_se_reintenta_porque_cambia_de_modelo(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "clave-ficticia-openrouter")
+    respuestas = [httpx.Response(400, text="Grammar error"), httpx.Response(200, json=_BIEN)]
+    modelo = crear_modelo(ConfigModelo(proveedor="openrouter", modelo="openrouter/free", reintentos_s=60),
+                          transport=httpx.MockTransport(lambda _: respuestas.pop(0)))
+    modelo.dormir = lambda _s: None
+    assert modelo.generar(_PROMPT, {}) == '{"pensamiento": "Calma."}'
+
+
+def test_la_reserva_de_pago_no_guarda_dialogos_y_tiene_techo_de_precio(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "clave-ficticia-openrouter")
+    cuerpos: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        cuerpos.append(json.loads(request.content))
+        return httpx.Response(429, text="x") if len(cuerpos) < 2 else httpx.Response(200, json=_BIEN)
+
+    modelo = crear_modelo(
+        ConfigModelo(proveedor="openrouter", modelo="google/gemma-4-31b-it:free",
+                     modelos_reserva=("google/gemma-4-31b-it",)), transport=httpx.MockTransport(handler))
+    modelo.empezar_pulso("interlocucion")
+    modelo.generar(_PROMPT, {})
+    assert [c["model"] for c in cuerpos] == ["google/gemma-4-31b-it:free", "google/gemma-4-31b-it"]
+    assert "provider" not in cuerpos[0]
+    assert cuerpos[1]["provider"]["data_collection"] == "deny"
+    assert cuerpos[1]["provider"]["max_price"] == {"prompt": 0.2, "completion": 0.6}
+
+
+def test_sin_episodios_que_citar_no_se_ofrece_humor():
+    ejemplos = Path(__file__).resolve().parents[2] / "schemas" / "ejemplos" / "validos"
+    sin_episodios = json.loads((ejemplos / "pulso--talla.json").read_text(encoding="utf-8"))
+    con_episodios = json.loads((ejemplos / "pulso--humor.json").read_text(encoding="utf-8"))
+    assert "humor" not in estrechar_esquema(sin_episodios)["properties"]
+    assert "humor" in estrechar_esquema(con_episodios)["properties"]

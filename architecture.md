@@ -450,6 +450,11 @@ loop:
   cursor = último id
 ```
 
+* **Mente por OpenRouter.** `CORAZON_PROVEEDOR=openrouter` con `OPENROUTER_API_KEY`. `CORAZON_MODELO` es el
+  principal y `CORAZON_MODELOS_RESERVA` (separados por comas) los que se prueban en orden si falla. Con
+  `CORAZON_REINTENTOS_S` los pulsos de fondo insisten hasta ese plazo; la interlocución nunca espera. Reparto
+  previsto: `google/gemma-4-31b-it:free`, `google/gemma-4-26b-a4b-it:free` y `google/gemma-4-31b-it` (de pago, sin
+  guardar datos y con precio máximo). El esquema va en el texto y se valida al volver.
 * **Un servicio por personaje (CP-421).** Con `CORAZON_PERSONAJE` o `--personaje`, la mente atiende solo
   los pulsos de ese personaje; el cursor avanza por todos. Sin indicarlo, un único proceso atiende a
   todos. Todo personaje gobernado necesita una de las dos cosas: si no, nadie contesta a sus pulsos.
