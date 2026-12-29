@@ -99,6 +99,35 @@ TARIFAS_MODELOS: dict[str, TarifaModelo] = {
         salida_por_1m=0.24,
         proveedor="bedrock",
     ),
+    "google/gemma-4-31b-it:free": TarifaModelo(
+        modelo="google/gemma-4-31b-it:free",
+        entrada_por_1m=0.0,
+        cache_entrada_por_1m=0.0,
+        salida_por_1m=0.0,
+        proveedor="openrouter",
+    ),
+    "google/gemma-4-26b-a4b-it:free": TarifaModelo(
+        modelo="google/gemma-4-26b-a4b-it:free",
+        entrada_por_1m=0.0,
+        cache_entrada_por_1m=0.0,
+        salida_por_1m=0.0,
+        proveedor="openrouter",
+    ),
+    # Precio techo (`max_price` en modelos.py): el proveedor real puede ser más barato, nunca más caro.
+    "google/gemma-4-31b-it": TarifaModelo(
+        modelo="google/gemma-4-31b-it",
+        entrada_por_1m=0.2,
+        cache_entrada_por_1m=0.2,
+        salida_por_1m=0.6,
+        proveedor="openrouter",
+    ),
+    "openrouter/free": TarifaModelo(
+        modelo="openrouter/free",
+        entrada_por_1m=0.0,
+        cache_entrada_por_1m=0.0,
+        salida_por_1m=0.0,
+        proveedor="openrouter",
+    ),
     "fake-mente": TarifaModelo(
         modelo="fake-mente",
         entrada_por_1m=0.0,

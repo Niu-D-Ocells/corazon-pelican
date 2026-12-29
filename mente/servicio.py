@@ -49,6 +49,8 @@ class ConfigServicioMente:
     temperatura: float = 0.7
     max_tokens: int = 1024
     timeout_s: float = 20.0
+    reintentos_s: float = 0.0
+    modelos_reserva: tuple[str, ...] = ()
     limite_tokens_dia: int | None = None
     limite_coste_usd_dia: float | None = None
     estado_dir: Path | None = None
@@ -196,7 +198,7 @@ def construir_parser(env: Mapping[str, str] | None = None) -> argparse.ArgumentP
     parser.add_argument(
         "--proveedor",
         default=proveedor_def,
-        help="Proveedor LLM: bedrock, openai, anthropic, gemini, local o fake.",
+        help="Proveedor LLM: bedrock, openrouter, openai, anthropic, gemini, local o fake.",
     )
     parser.add_argument(
         "--modelo",
@@ -217,6 +219,17 @@ def construir_parser(env: Mapping[str, str] | None = None) -> argparse.ArgumentP
         "--timeout-s",
         type=float,
         default=float(_leer_env_opcional(entorno, "CORAZON_TIMEOUT_S") or 20.0),
+    )
+    parser.add_argument(
+        "--modelos-reserva",
+        default=_leer_env_opcional(entorno, "CORAZON_MODELOS_RESERVA") or "",
+        help="Modelos de reserva del mismo proveedor, separados por comas y en orden.",
+    )
+    parser.add_argument(
+        "--reintentos-s",
+        type=float,
+        default=float(_leer_env_opcional(entorno, "CORAZON_REINTENTOS_S") or 0.0),
+        help="Plazo por pulso para insistir ante fallos transitorios del proveedor (0 = no). Nunca en interlocución.",
     )
     parser.add_argument(
         "--limite-tokens-dia",
@@ -277,6 +290,8 @@ def cargar_config(
         temperatura=ns.temperatura,
         max_tokens=ns.max_tokens,
         timeout_s=ns.timeout_s,
+        reintentos_s=ns.reintentos_s,
+        modelos_reserva=tuple(m.strip() for m in ns.modelos_reserva.split(",") if m.strip()),
         limite_tokens_dia=ns.limite_tokens_dia,
         limite_coste_usd_dia=ns.limite_coste_usd_dia,
         estado_dir=ns.estado_dir,
@@ -318,6 +333,8 @@ def construir_ciclo(
             temperatura=cfg.temperatura,
             max_tokens=cfg.max_tokens,
             timeout_s=cfg.timeout_s,
+            reintentos_s=cfg.reintentos_s,
+            modelos_reserva=cfg.modelos_reserva,
         )
     )
 
@@ -385,6 +402,10 @@ def ejecutar_bucle(
         ciclo_activo, cliente_propio = construir_ciclo(cfg, cliente=cliente)
     elif cliente is None:
         cliente_propio = getattr(ciclo_activo, "cliente", None)
+
+    modelo_activo = getattr(ciclo_activo, "modelo", None)
+    if hasattr(modelo_activo, "empezar_pulso"):
+        modelo_activo.dormir = stop_event.wait  # una parada corta la espera entre reintentos
 
     iteraciones = 0
     try:

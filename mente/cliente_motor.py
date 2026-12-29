@@ -951,6 +951,9 @@ class CicloMente:
         epoca = str(pulso["epoca"])
         motivo = str(pulso.get("motivo") or "")
         cadena = _es_pulso_cadena(pulso, es_cadena)
+        empezar_pulso = getattr(self.modelo, "empezar_pulso", None)
+        if callable(empezar_pulso):
+            empezar_pulso(motivo)
 
         if not self._puede_llamar_modelo(motivo, cadena):
             self._registrar_salto_presupuesto(pulso=pulso, es_cadena=cadena, reformulacion=False)
